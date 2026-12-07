@@ -4,7 +4,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue?logo=typescript)](https://www.typescriptlang.org/)
 [![Security: Audited](https://img.shields.io/badge/Security-NIST%20FIPS%20140--3-green.svg)](https://csrc.nist.gov)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-000000?logo=vercel)](https://encryption-data-security.vercel.app)
 [![Status: Active Development](https://img.shields.io/badge/Status-Active%20v1.0.0-brightgreen.svg)]()
+
+🚀 **Live Interactive Workbench & 3D Crypto Lattice:** [https://encryption-data-security.vercel.app](https://encryption-data-security.vercel.app)
 
 ---
 

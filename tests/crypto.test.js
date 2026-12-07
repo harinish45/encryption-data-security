@@ -1,79 +1,105 @@
 const assert = require('assert');
 const test = require('node:test');
 const crypto = require('crypto');
+const {
+  AES256GCMCipher,
+  ChaCha20Poly1305Cipher,
+  EnvelopeEncryptionEngine,
+  MockKMSProvider,
+  zeroizeBuffer,
+  constantTimeEqual
+} = require('../dist/index.js');
 
-// Compile or test with native modules
-test('AES-256-GCM Authenticated Encryption & Decryption', () => {
+test('AES256GCMCipher encrypts and decrypts with unique IVs and optional AAD', () => {
   const key = crypto.randomBytes(32);
   const secret = Buffer.from('Confidential Enterprise Security Payload 2026', 'utf8');
+  const aad = Buffer.from('tenant=acme;classification=SECRET', 'utf8');
 
-  // Encryption
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const ciphertext = Buffer.concat([cipher.update(secret), cipher.final()]);
-  const tag = cipher.getAuthTag();
+  const payload1 = AES256GCMCipher.encrypt(secret, key, aad);
+  const payload2 = AES256GCMCipher.encrypt(secret, key, aad);
 
-  // Decryption
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAuthTag(tag);
-  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  assert.strictEqual(payload1.algorithm, 'AES-256-GCM');
+  assert.notStrictEqual(payload1.iv, payload2.iv, 'IV must be unique per encryption');
 
+  const decrypted = AES256GCMCipher.decrypt(payload1, key, aad);
   assert.strictEqual(decrypted.toString('utf8'), secret.toString('utf8'));
 });
 
-test('ChaCha20-Poly1305 High-Speed Cipher with AAD', () => {
+test('AES256GCMCipher rejects tampered tag, wrong key, wrong AAD, and invalid key sizes', () => {
   const key = crypto.randomBytes(32);
-  const iv = crypto.randomBytes(12);
+  const wrongKey = crypto.randomBytes(32);
+  const secret = Buffer.from('Sensitive payload', 'utf8');
+  const aad = Buffer.from('aad-v1', 'utf8');
+
+  const payload = AES256GCMCipher.encrypt(secret, key, aad);
+
+  const tamperedTag = Buffer.from(payload.tag, 'base64');
+  tamperedTag[0] ^= 0xff;
+  assert.throws(() => {
+    AES256GCMCipher.decrypt({ ...payload, tag: tamperedTag.toString('base64') }, key, aad);
+  });
+
+  assert.throws(() => AES256GCMCipher.decrypt(payload, wrongKey, aad));
+  assert.throws(() => AES256GCMCipher.decrypt(payload, key, Buffer.from('wrong-aad', 'utf8')));
+  assert.throws(() => AES256GCMCipher.encrypt(secret, Buffer.alloc(16)), /32 bytes/);
+});
+
+test('ChaCha20Poly1305Cipher encrypts and decrypts with AAD', () => {
+  const key = crypto.randomBytes(32);
   const aad = Buffer.from('tenant_id=45;classification=RESTRICTED', 'utf8');
   const plaintext = Buffer.from('High-performance biometric payload', 'utf8');
 
-  const cipher = crypto.createCipheriv('chacha20-poly1305', key, iv, { authTagLength: 16 });
-  cipher.setAAD(aad);
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  const tag = cipher.getAuthTag();
+  const payload = ChaCha20Poly1305Cipher.encrypt(plaintext, key, aad);
+  assert.strictEqual(payload.algorithm, 'ChaCha20-Poly1305');
 
-  const decipher = crypto.createDecipheriv('chacha20-poly1305', key, iv, { authTagLength: 16 });
-  decipher.setAAD(aad);
-  decipher.setAuthTag(tag);
-  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-
+  const decrypted = ChaCha20Poly1305Cipher.decrypt(payload, key, aad);
   assert.strictEqual(decrypted.toString('utf8'), plaintext.toString('utf8'));
+
+  assert.throws(() => ChaCha20Poly1305Cipher.decrypt(payload, key, Buffer.from('tampered', 'utf8')));
 });
 
-test('Envelope Encryption DEK Wrapping & Decryption', () => {
-  const masterKey = crypto.randomBytes(32);
-  const dek = crypto.randomBytes(32);
-  const payload = Buffer.from('Sensitive Financial Record: Amount $1,500,000', 'utf8');
+test('MockKMSProvider generates, wraps, unwraps DEKs and binds keyId via AAD', async () => {
+  const kms = new MockKMSProvider();
+  const { plaintextKey, encryptedKey } = await kms.generateDataKey('master-key-1');
 
-  // Wrap DEK
-  const wrapIv = crypto.randomBytes(12);
-  const wrapCipher = crypto.createCipheriv('aes-256-gcm', masterKey, wrapIv);
-  const wrappedDEK = Buffer.concat([wrapCipher.update(dek), wrapCipher.final()]);
-  const wrapTag = wrapCipher.getAuthTag();
+  assert.strictEqual(plaintextKey.length, 32);
+  assert.strictEqual(encryptedKey.length, 12 + 16 + 32);
 
-  // Encrypt payload with DEK
-  const dataIv = crypto.randomBytes(12);
-  const dataCipher = crypto.createCipheriv('aes-256-gcm', dek, dataIv);
-  const ciphertext = Buffer.concat([dataCipher.update(payload), dataCipher.final()]);
-  const dataTag = dataCipher.getAuthTag();
+  const unwrapped = await kms.decryptDataKey('master-key-1', encryptedKey);
+  assert.strictEqual(constantTimeEqual(unwrapped, plaintextKey), true);
 
-  // Unwrap DEK
-  const unwrapDecipher = crypto.createDecipheriv('aes-256-gcm', masterKey, wrapIv);
-  unwrapDecipher.setAuthTag(wrapTag);
-  const unwrappedDEK = Buffer.concat([unwrapDecipher.update(wrappedDEK), unwrapDecipher.final()]);
-  assert.deepStrictEqual(unwrappedDEK, dek);
+  await assert.rejects(kms.decryptDataKey('wrong-key-id', encryptedKey));
+  await assert.rejects(kms.decryptDataKey('master-key-1', Buffer.alloc(10)));
 
-  // Decrypt payload with unwrapped DEK
-  const dataDecipher = crypto.createDecipheriv('aes-256-gcm', unwrappedDEK, dataIv);
-  dataDecipher.setAuthTag(dataTag);
-  const decryptedData = Buffer.concat([dataDecipher.update(ciphertext), dataDecipher.final()]);
-
-  assert.strictEqual(decryptedData.toString('utf8'), payload.toString('utf8'));
+  kms.destroy();
 });
 
-test('Memory Zeroization', () => {
+test('EnvelopeEncryptionEngine roundtrip encryption, decryption, and tamper protection', async () => {
+  const kms = new MockKMSProvider();
+  const engine = new EnvelopeEncryptionEngine(kms, 'prod-vault-key');
+  const payload = Buffer.from(JSON.stringify({ ssn: '000-12-3456', balance: 1500000 }), 'utf8');
+
+  const envelope = await engine.encrypt(payload);
+  assert.strictEqual(envelope.version, '1.0');
+  assert.strictEqual(envelope.keyId, 'prod-vault-key');
+
+  const decrypted = await engine.decrypt(envelope);
+  assert.strictEqual(decrypted.toString('utf8'), payload.toString('utf8'));
+
+  const corrupted = {
+    ...envelope,
+    payload: { ...envelope.payload, ciphertext: Buffer.from('tampered-data').toString('base64') }
+  };
+  await assert.rejects(engine.decrypt(corrupted));
+});
+
+test('zeroizeBuffer and constantTimeEqual operate safely', () => {
   const buf = Buffer.from('secret-key-material-in-heap', 'utf8');
-  assert.notStrictEqual(buf.toString('utf8'), '');
-  buf.fill(0);
-  assert.strictEqual(buf.every(byte => byte === 0), true);
+  const copy = Buffer.from(buf);
+
+  assert.strictEqual(constantTimeEqual(buf, copy), true);
+  zeroizeBuffer(buf);
+  assert.strictEqual(buf.every((byte) => byte === 0), true);
+  assert.strictEqual(constantTimeEqual(buf, copy), false);
+  assert.strictEqual(constantTimeEqual(Buffer.alloc(4), Buffer.alloc(5)), false);
 });

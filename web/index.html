@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Enterprise Encryption &amp; Data Security Suite — Interactive Workbench</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-badge">FIPS 140-3</div>
+          <div>
+            <h1>Encryption &amp; Data Security Workbench</h1>
+            <p class="subtitle">AES-256-GCM · ChaCha20-Poly1305 · Envelope KMS Wrap · Memory Zeroize</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <span class="pill pill-live" id="crypto-status-pill">WebCrypto + RFC 8439 Ready</span>
+          <button type="button" class="btn btn-ghost" id="btn-trigger-pulse">Pulse Lattice</button>
+        </div>
+      </header>
+
+      <main class="workspace-grid">
+        <section class="panel workbench-panel" aria-label="Cryptographic Workbench">
+          <div class="tabs" role="tablist" aria-label="Workbench Modules">
+            <button class="tab active" role="tab" aria-selected="true" data-tab="ciphers">Symmetric AEAD</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="envelope">Envelope &amp; KMS Wrap</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="zeroize">Memory Zeroize</button>
+          </div>
+
+          <!-- TAB 1: Symmetric AEAD -->
+          <div class="tab-panel active" id="tab-ciphers">
+            <div class="field-row">
+              <div class="field">
+                <label for="cipher-algo">Cipher Suite</label>
+                <select id="cipher-algo">
+                  <option value="AES-256-GCM">AES-256-GCM (WebCrypto Hardware AEAD)</option>
+                  <option value="ChaCha20-Poly1305">ChaCha20-Poly1305 (RFC 8439 AEAD)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cipher-key">256-bit Key (Hex · 64 chars)</label>
+                <div class="input-with-btn">
+                  <input id="cipher-key" type="text" spellcheck="false" autocomplete="off" />
+                  <button type="button" class="btn btn-secondary" id="btn-gen-key">New Key</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="cipher-aad">Additional Authenticated Data (AAD · Optional)</label>
+              <input id="cipher-aad" type="text" value="tenant_id=45;classification=RESTRICTED" />
+            </div>
+
+            <div class="field">
+              <label for="cipher-plaintext">Plaintext Payload</label>
+              <textarea id="cipher-plaintext" rows="3">{"ssn":"000-12-3456","account":"ENT-8841","balance":1500000}</textarea>
+            </div>
+
+            <div class="action-bar">
+              <button type="button" class="btn btn-primary" id="btn-encrypt">Encrypt &amp; Generate Auth Tag</button>
+              <button type="button" class="btn btn-secondary" id="btn-decrypt">Decrypt &amp; Verify Tag</button>
+              <button type="button" class="btn btn-danger" id="btn-tamper">Tamper 1 Bit in Tag</button>
+            </div>
+
+            <div class="output-card">
+              <div class="output-header">
+                <span>Authenticated Cipher Output</span>
+                <span class="badge" id="cipher-verdict">Awaiting operation</span>
+              </div>
+              <div class="kv-grid">
+                <div><span class="kv-label">IV (96-bit Nonce)</span><code id="out-iv">—</code></div>
+                <div><span class="kv-label">Auth Tag (128-bit)</span><code id="out-tag">—</code></div>
+                <div class="kv-full"><span class="kv-label">Ciphertext (Base64)</span><code id="out-ciphertext">—</code></div>
+                <div class="kv-full"><span class="kv-label">Decrypted / Verification Result</span><code id="out-decrypted">—</code></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: Envelope & KMS Wrap -->
+          <div class="tab-panel" id="tab-envelope">
+            <div class="field-row">
+              <div class="field">
+                <label for="kms-key-id">KMS Master Key ID (KEK)</label>
+                <input id="kms-key-id" type="text" value="prod-vault-master-2026" />
+              </div>
+              <div class="field">
+                <label for="kms-master-hex">Master KEK (256-bit Hex)</label>
+                <div class="input-with-btn">
+                  <input id="kms-master-hex" type="text" spellcheck="false" autocomplete="off" />
+                  <button type="button" class="btn btn-secondary" id="btn-rotate-kek">Rotate KEK</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="env-plaintext">Application Record</label>
+              <textarea id="env-plaintext" rows="2">Sensitive Financial Record: Wire Transfer $1,500,000 Authorized</textarea>
+            </div>
+
+            <div class="action-bar">
+              <button type="button" class="btn btn-primary" id="btn-env-encrypt">1. Generate DEK &amp; Seal Envelope</button>
+              <button type="button" class="btn btn-secondary" id="btn-env-decrypt">2. KMS Unwrap &amp; Decrypt</button>
+              <button type="button" class="btn btn-danger" id="btn-env-wrong-key">Test Wrong KeyID</button>
+            </div>
+
+            <div class="pipeline-steps" aria-label="Envelope Pipeline">
+              <div class="pipe-step" id="pipe-dek"><span>1</span> Ephemeral DEK</div>
+              <div class="pipe-step" id="pipe-wrap"><span>2</span> KMS KEK Wrap</div>
+              <div class="pipe-step" id="pipe-seal"><span>3</span> AES-GCM Seal</div>
+              <div class="pipe-step" id="pipe-wipe"><span>4</span> DEK Zeroized</div>
+            </div>
+
+            <div class="output-card">
+              <div class="output-header">
+                <span>Serialized EnvelopePackage (v1.0)</span>
+                <span class="badge" id="env-verdict">Ready</span>
+              </div>
+              <pre class="json-pre" id="env-json">{}</pre>
+            </div>
+          </div>
+
+          <!-- TAB 3: Memory Zeroize Visualizer -->
+          <div class="tab-panel" id="tab-zeroize">
+            <p class="panel-note">
+              Simulates in-heap plaintext DEK residency and deterministic <code>zeroizeBuffer(buf)</code> wiping in <code>finally</code> blocks to prevent cold-boot or heap-dump secret recovery.
+            </p>
+            <div class="action-bar">
+              <button type="button" class="btn btn-primary" id="btn-alloc-secret">Allocate 32-Byte Secret Key</button>
+              <button type="button" class="btn btn-danger" id="btn-zeroize-now">Execute buf.fill(0)</button>
+            </div>
+
+            <div class="memory-stats">
+              <div class="stat-box">
+                <span class="stat-label">Buffer State</span>
+                <strong id="mem-state">UNALLOCATED</strong>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Non-Zero Bytes</span>
+                <strong id="mem-nonzero">0 / 32</strong>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Entropy Risk</span>
+                <strong id="mem-risk">LOW</strong>
+              </div>
+            </div>
+
+            <div class="hex-grid" id="mem-hex-grid" aria-label="32-byte Heap Memory View"></div>
+          </div>
+        </section>
+
+        <section class="panel viewport-panel" aria-label="3D Crypto Lattice Visualization">
+          <div class="viewport-header">
+            <div>
+              <h2>3D Crypto Lattice &amp; Cipher Cube</h2>
+              <p class="viewport-sub">Drag to orbit · Hover lattice nodes to inspect key slots · Operations trigger state pulses</p>
+            </div>
+            <div class="hud-readout" id="scene-hud">STATE: IDLE · NODES: 27</div>
+          </div>
+          <div class="canvas-wrap" id="three-container">
+            <div class="node-tooltip" id="node-tooltip" hidden></div>
+          </div>
+          <div class="telemetry-strip">
+            <div class="tele-item">
+              <span class="tele-label">Last Operation</span>
+              <span class="tele-val" id="tele-op">Initialized</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">Latency</span>
+              <span class="tele-val" id="tele-latency">0.00 ms</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">Motion Mode</span>
+              <span class="tele-val" id="tele-motion">Standard</span>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
